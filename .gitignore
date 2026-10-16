@@ -1,0 +1,35 @@
+# Python Bytecode & Cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environments
+.env
+.env.local
+.venv/
+venv/
+ENV/
+env/
+
+# Databases, Backups & Temporary Data (CRITICAL: Do not commit business data to GitHub)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*_backup*
+*.zip
+test_temp_*.db*
+*.swp
+*.swo
+
+# IDE & Editor Settings
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# OS Generated Files
+.DS_Store
+Thumbs.db

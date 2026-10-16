@@ -571,54 +571,15 @@ def render_auth_page():
     st.markdown("</div>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# Public Seamless Access (No Login Wall Required)
+# User Authentication Enforcement
 # ---------------------------------------------------------
-if st.session_state.get("manual_login_requested", False):
-    st.markdown(
-        """
-        <div style="text-align: center; margin-bottom: 12px;">
-            <a href="?guest=1" style="color: #38bdf8; text-decoration: none; font-size: 0.9rem; font-weight: 600;">
-                ← Skip Login & Enter Store Directly as Store Manager
-            </a>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    if st.button("🚀 Enter Store Directly (No Login Required)", use_container_width=True):
-        st.session_state["manual_login_requested"] = False
-        st.session_state["authenticated"] = True
-        st.rerun()
-    render_auth_page()
+if not database.has_admin():
+    render_first_admin_setup()
     st.stop()
 
 if not st.session_state.get("authenticated", False):
-    # Automatically authenticate visitor with store administrator session for public access
-    active_user = None
-    try:
-        conn = database.get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT id, username, email, full_name, role FROM users WHERE role = 'admin' LIMIT 1")
-        row = cur.fetchone()
-        if not row:
-            cur.execute("SELECT id, username, email, full_name, role FROM users LIMIT 1")
-            row = cur.fetchone()
-        if row:
-            active_user = dict(row)
-        conn.close()
-    except Exception:
-        pass
-
-    if not active_user:
-        active_user = {
-            "id": 1,
-            "username": "admin",
-            "email": "manager@stockguard.local",
-            "full_name": "Store Manager",
-            "role": "admin",
-        }
-
-    st.session_state["authenticated"] = True
-    st.session_state["user"] = active_user
+    render_auth_page()
+    st.stop()
 
 # =========================================================
 # MAIN AUTHENTICATED SHOP MANAGEMENT APPLICATION
@@ -690,9 +651,8 @@ with st.sidebar:
     )
 
     st.markdown("---")
-    if st.button("🚪 Log Out / Switch Account", use_container_width=True):
+    if st.button("🚪 Log Out", use_container_width=True):
         st.session_state["authenticated"] = False
-        st.session_state["manual_login_requested"] = True
         st.session_state["user"] = None
         st.session_state["pos_cart"] = []
         st.rerun()
@@ -750,7 +710,11 @@ stock_moves_df = database.get_stock_movements_df(100)
 # PAGE 1: DASHBOARD
 # =========================================================
 if app_mode == "📊 Dashboard":
-    st.markdown("<div class='section-title'>📊 Executive Store Dashboard & KPIs</div>", unsafe_allow_html=True)
+    is_admin = current_user["role"] == "admin"
+    if is_admin:
+        st.markdown("<div class='section-title'>📊 Executive Store Dashboard & Global KPIs</div>", unsafe_allow_html=True)
+    else:
+        st.markdown(f"<div class='section-title'>📊 Staff Console & Performance — {current_user['full_name']} (@{current_user['username']})</div>", unsafe_allow_html=True)
 
     # Calculate Dashboard Metrics
     total_prods = len(products_df)
@@ -760,9 +724,11 @@ if app_mode == "📊 Dashboard":
     low_stock_df = products_df[products_df["is_low_stock"]] if not products_df.empty else pd.DataFrame()
     low_stock_count = len(low_stock_df)
 
-    total_sales_count = len(sales_df)
-    total_revenue = float(sales_df["total_amount"].sum()) if not sales_df.empty else 0.0
-    total_profit = float(sales_df["profit"].sum()) if not sales_df.empty else 0.0
+    # Scoped sales for staff vs admin
+    kpi_sales_df = sales_df if is_admin else (sales_df[sales_df["cashier_username"] == current_user["username"]] if not sales_df.empty else pd.DataFrame())
+    total_sales_count = len(kpi_sales_df)
+    total_revenue = float(kpi_sales_df["total_amount"].sum()) if not kpi_sales_df.empty else 0.0
+    total_profit = float(kpi_sales_df["profit"].sum()) if not kpi_sales_df.empty else 0.0
 
     # Top KPI Row
     col_kpi1, col_kpi2, col_kpi3, col_kpi4, col_kpi5 = st.columns(5)
@@ -873,11 +839,17 @@ if app_mode == "📊 Dashboard":
 
     st.markdown("---")
 
-    # Recent Sales Table
-    st.markdown("#### 🧾 Recent Sales Transactions")
-    if not sales_df.empty:
+    # Recent Sales Table (Role-scoped)
+    if is_admin:
+        st.markdown("#### 🧾 Recent Store Sales Transactions (Store-Wide)")
+        display_recent_sales = sales_df
+    else:
+        st.markdown(f"#### 🧾 My Recent Sales Transactions (Cashier: @{current_user['username']})")
+        display_recent_sales = sales_df[sales_df["cashier_username"] == current_user["username"]] if not sales_df.empty else pd.DataFrame()
+
+    if not display_recent_sales.empty:
         st.dataframe(
-            sales_df[["receipt_no", "customer_name", "total_amount", "profit", "payment_method", "cashier_username", "created_at"]].head(8),
+            display_recent_sales[["receipt_no", "customer_name", "total_amount", "profit", "payment_method", "cashier_username", "created_at"]].head(8),
             use_container_width=True,
             column_config={
                 "receipt_no": st.column_config.TextColumn("Receipt No"),
@@ -890,7 +862,7 @@ if app_mode == "📊 Dashboard":
             }
         )
     else:
-        st.info("No recent sales records.")
+        st.info("No sales records found for this account. Ring up customer purchases in the POS tab to see them here.")
 
 # =========================================================
 # PAGE 2: PRODUCT MANAGEMENT
@@ -1573,16 +1545,32 @@ elif app_mode == "📑 Reports & CSV Export":
     st.markdown("<div class='section-title'>📑 Reports, Sales Analytics & CSV Export</div>", unsafe_allow_html=True)
     st.markdown("Search and filter sales transactions by date range and payment method. Export complete data for accounting or spreadsheets.")
 
-    # Filter Controls
-    col_f1, col_f2, col_f3 = st.columns(3)
-    with col_f1:
-        start_d = st.date_input("Start Date:", value=date.today() - pd.Timedelta(days=30))
-    with col_f2:
-        end_d = st.date_input("End Date:", value=date.today())
-    with col_f3:
-        filter_pay = st.selectbox("Payment Method:", ["All", "Cash", "Credit / Debit Card", "UPI / Digital", "Store Credit"])
+    # Filter Controls (Role-aware: Staff view their own transactions; Admin views all)
+    if current_user["role"] == "admin":
+        users_df = database.get_users_df()
+        cashier_list = ["All Cashiers"] + sorted(users_df["username"].tolist()) if not users_df.empty else ["All Cashiers"]
+        col_f1, col_f2, col_f3, col_f4 = st.columns(4)
+        with col_f1:
+            start_d = st.date_input("Start Date:", value=date.today() - pd.Timedelta(days=30))
+        with col_f2:
+            end_d = st.date_input("End Date:", value=date.today())
+        with col_f3:
+            filter_pay = st.selectbox("Payment Method:", ["All", "Cash", "Credit / Debit Card", "UPI / Digital", "Store Credit"])
+        with col_f4:
+            filter_cashier = st.selectbox("Cashier Filter:", cashier_list)
+        cashier_filter = None if filter_cashier == "All Cashiers" else filter_cashier
+    else:
+        col_f1, col_f2, col_f3 = st.columns(3)
+        with col_f1:
+            start_d = st.date_input("Start Date:", value=date.today() - pd.Timedelta(days=30))
+        with col_f2:
+            end_d = st.date_input("End Date:", value=date.today())
+        with col_f3:
+            filter_pay = st.selectbox("Payment Method:", ["All", "Cash", "Credit / Debit Card", "UPI / Digital", "Store Credit"])
+        cashier_filter = current_user["username"]
+        st.info(f"🔒 **Staff Access:** Showing only sales transactions processed by your account (**{current_user['full_name']} / @{current_user['username']}**).")
 
-    filtered_sales = database.get_sales_df(start_date=start_d, end_date=end_d, payment_method=filter_pay)
+    filtered_sales = database.get_sales_df(start_date=start_d, end_date=end_d, payment_method=filter_pay, cashier_username=cashier_filter)
 
     # Summary KPIs
     tot_orders = len(filtered_sales)

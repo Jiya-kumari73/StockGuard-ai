@@ -20,6 +20,8 @@ env/
 *.sqlite3
 *_backup*
 *.zip
+cloudflared.exe
+*.exe
 test_temp_*.db*
 *.swp
 *.swo

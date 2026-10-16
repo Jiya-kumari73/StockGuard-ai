@@ -946,8 +946,8 @@ def process_multi_item_sale(cart_items: list[dict], payment_method: str = "Cash"
     finally:
         conn.close()
 
-def get_sales_df(start_date=None, end_date=None, payment_method: str = "All") -> pd.DataFrame:
-    """Retrieves sales transactions with optional date range and payment method filters."""
+def get_sales_df(start_date=None, end_date=None, payment_method: str = "All", cashier_username: str = None) -> pd.DataFrame:
+    """Retrieves sales transactions with optional date range, payment method, and cashier username filters."""
     conn = get_connection()
     query = "SELECT * FROM sales WHERE 1=1"
     params = []
@@ -961,6 +961,9 @@ def get_sales_df(start_date=None, end_date=None, payment_method: str = "All") ->
     if payment_method != "All" and payment_method:
         query += " AND payment_method = ?"
         params.append(payment_method)
+    if cashier_username:
+        query += " AND cashier_username = ?"
+        params.append(cashier_username)
 
     query += " ORDER BY created_at DESC, id DESC"
     df = pd.read_sql_query(query, conn, params=params)

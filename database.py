@@ -18,8 +18,26 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 DB_PATH = os.getenv("DATABASE_PATH", "stockguard.db")
 
+def seed_persistent_volume_if_needed():
+    """
+    If DATABASE_PATH points to a persistent volume (e.g., /data/stockguard.db)
+    and the file does not exist yet, copy the pre-existing stockguard.db so existing users,
+    products, and sales history are immediately available in the cloud and survive restarts.
+    """
+    target = DB_PATH
+    if target != "stockguard.db" and not target.endswith("test_temp_stockguard.db"):
+        if not os.path.exists(target):
+            parent_dir = os.path.dirname(target)
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
+            local_seed = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stockguard.db")
+            if os.path.exists(local_seed) and os.path.abspath(local_seed) != os.path.abspath(target):
+                import shutil
+                shutil.copyfile(local_seed, target)
+
 def get_connection():
     """Returns a SQLite connection with row factory and foreign keys enabled."""
+    seed_persistent_volume_if_needed()
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")

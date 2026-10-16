@@ -32,6 +32,13 @@ def get_local_ip():
 def get_deployment_status():
     """Resolves deployment context: detects public HTTPS cloud vs local workstation."""
     public_url = os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL") or os.getenv("APP_URL")
+    if not public_url and os.getenv("RAILWAY_PUBLIC_DOMAIN"):
+        public_url = f"https://{os.getenv('RAILWAY_PUBLIC_DOMAIN')}"
+    if not public_url and os.getenv("FLY_APP_NAME"):
+        public_url = f"https://{os.getenv('FLY_APP_NAME')}.fly.dev"
+    if not public_url and os.getenv("SPACE_HOST"):
+        public_url = f"https://{os.getenv('SPACE_HOST')}"
+
     if public_url:
         return {
             "is_public": True,
@@ -64,6 +71,33 @@ st.set_page_config(
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
+)
+
+# ---------------------------------------------------------
+# Progressive Web App (PWA) Support for Android & iOS
+# ---------------------------------------------------------
+st.markdown(
+    """
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="application-name" content="StockGuard AI">
+    <meta name="apple-mobile-web-app-title" content="StockGuard AI">
+    <meta name="theme-color" content="#0b0f19">
+    <meta name="msapplication-navbutton-color" content="#0b0f19">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="/app/static/manifest.json">
+    <link rel="icon" type="image/png" sizes="192x192" href="https://img.icons8.com/fluency/192/shield.png">
+    <link rel="apple-touch-icon" href="https://img.icons8.com/fluency/192/shield.png">
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function() {
+          navigator.serviceWorker.register('/app/static/sw.js')
+            .catch(function(err) { console.log('PWA ServiceWorker error:', err); });
+        });
+      }
+    </script>
+    """,
+    unsafe_allow_html=True,
 )
 
 # ---------------------------------------------------------

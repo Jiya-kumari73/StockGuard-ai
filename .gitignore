@@ -6,7 +6,8 @@ __pycache__/
 
 # Environments
 .env
-.env.local
+.env.*
+!.env.example
 .venv/
 venv/
 ENV/
@@ -19,12 +20,23 @@ env/
 *.sqlite
 *.sqlite3
 *_backup*
+backups/
 *.zip
 cloudflared.exe
 *.exe
 test_temp_*.db*
 *.swp
 *.swo
+
+# Node & Frontend Build Artifacts
+node_modules/
+dist/
+build/
+.turbo/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
 
 # IDE & Editor Settings
 .vscode/

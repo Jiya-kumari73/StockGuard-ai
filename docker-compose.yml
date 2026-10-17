@@ -1,0 +1,62 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: stockguard-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: stockguard_user
+      POSTGRES_PASSWORD: stockguard_secure_password_replace_in_prod
+      POSTGRES_DB: stockguard_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stockguard_user -d stockguard_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: stockguard-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 8000
+      DATABASE_URL: postgresql://stockguard_user:stockguard_secure_password_replace_in_prod@db:5432/stockguard_db
+      SECRET_KEY: replace_with_long_production_cryptographic_secret_key_32_bytes_min
+      ACCESS_TOKEN_EXPIRE_MINUTES: 1440
+      CORS_ORIGINS: http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173
+      ADMIN_SETUP_TOKEN: 
+      SMTP_SERVER: 
+      SMTP_PORT: 587
+      SMTP_USERNAME: 
+      SMTP_PASSWORD: 
+      FROM_EMAIL: noreply@yourstore.com
+      FROM_NAME: StockGuard AI Security
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./samples:/app/samples:ro
+      - ./yolov8n.pt:/app/yolov8n.pt:ro
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: stockguard-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  postgres_data:

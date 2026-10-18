@@ -8,9 +8,9 @@ from PIL import Image
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
-from backend.app.core.config import settings
-from backend.app.models.entities import Product, AuditLog
-from backend.app.schemas.all import ShelfScanResponse, DetectionItem, SyncVisionResponse
+from app.core.config import settings
+from app.models.entities import Product, AuditLog
+from app.schemas.all import ShelfScanResponse, DetectionItem, SyncVisionResponse
 
 _yolo_instance = None
 

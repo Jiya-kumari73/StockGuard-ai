@@ -2,11 +2,11 @@ from typing import List
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from backend.app.database.session import get_db
-from backend.app.schemas.all import RestockRequest, ProductResponse, StockMovementResponse
-from backend.app.services import product_service, report_service
-from backend.app.security.deps import get_current_user
-from backend.app.models.entities import User
+from app.database.session import get_db
+from app.schemas.all import RestockRequest, ProductResponse, StockMovementResponse
+from app.services import product_service, report_service
+from app.security.deps import get_current_user
+from app.models.entities import User
 
 router = APIRouter()
 

@@ -4,8 +4,8 @@ from typing import List, Dict, Any
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
-from backend.app.models.entities import Product, Sale, SaleItem, StockMovement
-from backend.app.schemas.all import CheckoutRequest, ReceiptResponse, ReceiptItem
+from app.models.entities import Product, Sale, SaleItem, StockMovement
+from app.schemas.all import CheckoutRequest, ReceiptResponse, ReceiptItem
 
 def process_checkout(
     db: Session,

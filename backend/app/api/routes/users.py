@@ -2,11 +2,11 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from backend.app.database.session import get_db
-from backend.app.schemas.all import UserResponse, UserCreateRequest, AdminResetPasswordRequest
-from backend.app.services import auth_service
-from backend.app.security.deps import get_current_admin
-from backend.app.models.entities import User
+from app.database.session import get_db
+from app.schemas.all import UserResponse, UserCreateRequest, AdminResetPasswordRequest
+from app.services import auth_service
+from app.security.deps import get_current_admin
+from app.models.entities import User
 
 router = APIRouter()
 

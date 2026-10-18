@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, UploadFile, File, Form, Query, HTTPExcep
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from backend.app.database.session import get_db
-from backend.app.schemas.all import ShelfScanResponse, SyncVisionRequest, SyncVisionResponse, AuditLogResponse
-from backend.app.vision import scanner
-from backend.app.security.deps import get_current_user
-from backend.app.models.entities import User, AuditLog
+from app.database.session import get_db
+from app.schemas.all import ShelfScanResponse, SyncVisionRequest, SyncVisionResponse, AuditLogResponse
+from app.vision import scanner
+from app.security.deps import get_current_user
+from app.models.entities import User, AuditLog
 
 router = APIRouter()
 

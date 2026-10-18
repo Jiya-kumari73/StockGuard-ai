@@ -3,8 +3,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from fastapi import HTTPException, status
 
-from backend.app.models.entities import Product, StockMovement
-from backend.app.schemas.all import ProductCreate, ProductUpdate, ProductResponse
+from app.models.entities import Product, StockMovement
+from app.schemas.all import ProductCreate, ProductUpdate, ProductResponse
 
 def format_product_response(p: Product) -> ProductResponse:
     """Computes calculated fields for ProductResponse."""

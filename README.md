@@ -103,14 +103,14 @@ Stock-Ai/
 ### 1. Backend (FastAPI)
 
 ```bash
-# Install backend dependencies
-pip install -r backend/requirements.txt
+# Move to backend directory
+cd backend
 
-# Run database migrations
-python -m alembic upgrade head
+# Install backend dependencies
+pip install -r requirements.txt
 
 # Launch FastAPI development server
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 - **Interactive API Documentation (Swagger)**: [http://localhost:8000/docs](http://localhost:8000/docs)

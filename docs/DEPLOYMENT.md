@@ -67,14 +67,14 @@ This guide details how to deploy the decoupled StockGuard AI system with a **Fas
 ### Backend Setup
 
 ```bash
-# 1. Install dependencies
-pip install -r backend/requirements.txt
+# 1. Move to backend directory
+cd backend
 
-# 2. Run database migrations
-python -m alembic upgrade head
+# 2. Install dependencies
+pip install -r requirements.txt
 
 # 3. Start FastAPI dev server
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Interactive OpenAPI Swagger docs will be available at: `http://localhost:8000/docs`.
@@ -124,9 +124,9 @@ docker compose down
 
 2. **FastAPI Web Service:**
    - Create a **Web Service** pointing to your repository.
-   - Root Directory: Leave empty or `.`
-   - Build Command: `pip install -r backend/requirements.txt && pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu`
-   - Start Command: `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT`
+   - Root Directory: `backend`
+   - Build Command: `pip install -r requirements.txt`
+   - Start Command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
    - Set Environment Variables: `DATABASE_URL`, `SECRET_KEY`, `CORS_ORIGINS`.
 
 3. **React Static Site:**

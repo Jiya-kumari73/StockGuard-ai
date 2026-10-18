@@ -1,1 +1,1 @@
-from backend.app.schemas.all import *
+from app.schemas.all import *

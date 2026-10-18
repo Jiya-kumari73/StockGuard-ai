@@ -5,8 +5,8 @@ from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, or_
 
-from backend.app.models.entities import Sale, SaleItem, Product, StockMovement
-from backend.app.schemas.all import SaleSummaryResponse, StockMovementResponse
+from app.models.entities import Sale, SaleItem, Product, StockMovement
+from app.schemas.all import SaleSummaryResponse, StockMovementResponse
 
 def get_sales(
     db: Session,

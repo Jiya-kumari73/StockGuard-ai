@@ -1,4 +1,4 @@
-from backend.app.models.entities import (
+from app.models.entities import (
     User, PasswordReset, Product, Sale, SaleItem, StockMovement, AuditLog
 )
 

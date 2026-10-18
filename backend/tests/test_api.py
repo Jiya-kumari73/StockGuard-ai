@@ -1,4 +1,14 @@
 import os
+import sys
+
+# Ensure backend is at sys.path[0] and parent directory (which has legacy app.py) is not before backend
+backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+parent_dir = os.path.dirname(backend_dir)
+while parent_dir in sys.path:
+    sys.path.remove(parent_dir)
+if not sys.path or sys.path[0] != backend_dir:
+    sys.path.insert(0, backend_dir)
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -8,9 +18,9 @@ from sqlalchemy.orm import sessionmaker
 os.environ["DATABASE_URL"] = "sqlite:///./test_temp_backend.db"
 os.environ["SECRET_KEY"] = "test-secret-key-1234567890-stockguard-secure-key-32b"
 
-from backend.app.database.session import Base, get_db
-from backend.app.main import app
-from backend.app.models.entities import User, Product
+from app.database.session import Base, get_db
+from app.main import app
+from app.models.entities import User, Product
 
 TEST_DB_URL = "sqlite:///./test_temp_backend.db"
 test_engine = create_engine(TEST_DB_URL, connect_args={"check_same_thread": False})

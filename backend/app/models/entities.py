@@ -3,7 +3,7 @@ from sqlalchemy import (
     Column, Integer, String, Float, DateTime, ForeignKey, Text, Index
 )
 from sqlalchemy.orm import relationship
-from backend.app.database.session import Base
+from app.database.session import Base
 
 class User(Base):
     __tablename__ = "users"

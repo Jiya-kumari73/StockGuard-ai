@@ -4,11 +4,16 @@ import sys
 from sqlalchemy import engine_from_config, pool
 from alembic import context
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+backend_dir = os.path.join(root_dir, "backend")
+if backend_dir not in sys.path:
+    sys.path.insert(0, backend_dir)
+if root_dir not in sys.path:
+    sys.path.insert(1, root_dir)
 
-from backend.app.core.config import settings
-from backend.app.database.session import Base
-from backend.app.models.entities import *
+from app.core.config import settings
+from app.database.session import Base
+from app.models.entities import *
 
 config = context.config
 

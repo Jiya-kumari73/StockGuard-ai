@@ -1,9 +1,9 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
-from backend.app.database.session import get_db
-from backend.app.models.entities import User
-from backend.app.security.tokens import decode_access_token
+from app.database.session import get_db
+from app.models.entities import User
+from app.security.tokens import decode_access_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 

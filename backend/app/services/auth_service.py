@@ -8,9 +8,9 @@ from email.mime.multipart import MIMEMultipart
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
-from backend.app.core.config import settings
-from backend.app.models.entities import User, PasswordReset
-from backend.app.security.passwords import get_password_hash, verify_password
+from app.core.config import settings
+from app.models.entities import User, PasswordReset
+from app.security.passwords import get_password_hash, verify_password
 
 def is_valid_email(email: str) -> bool:
     """Validates email format using RFC-compliant regex."""

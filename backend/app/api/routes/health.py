@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
-from backend.app.database.session import get_db
-from backend.app.core.config import settings
+from app.database.session import get_db
+from app.core.config import settings
 
 router = APIRouter()
 

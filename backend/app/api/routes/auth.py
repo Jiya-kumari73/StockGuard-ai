@@ -1,16 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from backend.app.database.session import get_db
-from backend.app.schemas.all import (
+from app.database.session import get_db
+from app.schemas.all import (
     LoginRequest, Token, AdminSetupRequest, StaffRegisterRequest,
     ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest,
     UserResponse
 )
-from backend.app.services import auth_service
-from backend.app.security.tokens import create_access_token
-from backend.app.security.deps import get_current_user
-from backend.app.models.entities import User
+from app.services import auth_service
+from app.security.tokens import create_access_token
+from app.security.deps import get_current_user
+from app.models.entities import User
 
 router = APIRouter()
 

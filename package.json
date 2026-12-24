@@ -1,0 +1,16 @@
+{
+  "name": "stockguard-ai",
+  "version": "2.0.0",
+  "private": true,
+  "description": "StockGuard AI - Enterprise Retail Shop Management & Computer Vision Shelf Auditing",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "preview": "npm --prefix frontend run preview",
+    "frontend": "npm --prefix frontend run dev",
+    "backend": "python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload",
+    "start": "npm --prefix frontend run dev",
+    "test": "python -m pytest backend/tests/test_api.py",
+    "test:db": "python test_suite.py"
+  }
+}

@@ -8,4 +8,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verifies a plain-text password against a cryptographic hash."""
     if not plain_password or not hashed_password:
         return False
-    return check_password_hash(hashed_password, plain_password)
+    try:
+        return check_password_hash(hashed_password, plain_password)
+    except Exception:
+        return False
+

@@ -1,14 +1,24 @@
 from typing import List, Optional, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field, EmailStr, field_validator, ConfigDict
+from pydantic import BaseModel, Field, EmailStr, field_validator, model_validator, ConfigDict
 
 # =========================================================
 # Authentication & User Schemas
 # =========================================================
+class UserResponse(BaseModel):
+    id: int
+    username: str
+    email: Optional[str] = None
+    full_name: str
+    role: str
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    user: "UserResponse"
+    user: UserResponse
 
 class TokenPayload(BaseModel):
     sub: Optional[str] = None
@@ -16,8 +26,26 @@ class TokenPayload(BaseModel):
     exp: Optional[int] = None
 
 class LoginRequest(BaseModel):
-    username_or_email: str
+    username_or_email: Optional[str] = None
+    username: Optional[str] = None
+    email: Optional[str] = None
     password: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def resolve_identifier(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            ident = data.get("username_or_email") or data.get("username") or data.get("email")
+            if ident:
+                data["username_or_email"] = str(ident).strip()
+        return data
+
+    @field_validator("username_or_email")
+    @classmethod
+    def validate_identifier(cls, v: Optional[str]) -> str:
+        if not v or not v.strip():
+            raise ValueError("Username or email is required.")
+        return v.strip()
 
 class AdminSetupRequest(BaseModel):
     full_name: str
@@ -56,16 +84,6 @@ class UserCreateRequest(BaseModel):
     full_name: str
     password: str
     role: str = "staff"
-
-class UserResponse(BaseModel):
-    id: int
-    username: str
-    email: Optional[str] = None
-    full_name: str
-    role: str
-    created_at: Optional[datetime] = None
-
-    model_config = ConfigDict(from_attributes=True)
 
 # =========================================================
 # Product Schemas
@@ -200,7 +218,18 @@ class DetectionItem(BaseModel):
     confidence_pct: str
     bbox: List[float]
 
+class PlanogramRow(BaseModel):
+    product_name: str
+    yolo_class: str
+    detected_count: int
+    expected_count: int
+    discrepancy: int
+    status: str
+    sku: Optional[str] = None
+    category: Optional[str] = None
+
 class ShelfScanResponse(BaseModel):
+    scan_id: Optional[str] = ""
     timestamp: str
     inference_ms: float
     total_items: int
@@ -208,6 +237,7 @@ class ShelfScanResponse(BaseModel):
     counts_by_class: Dict[str, int]
     detections: List[DetectionItem]
     annotated_image_base64: str
+    planogram_matrix: Optional[List[PlanogramRow]] = []
 
 class SyncVisionRequest(BaseModel):
     counts_by_class: Dict[str, int]
@@ -228,3 +258,5 @@ class AuditLogResponse(BaseModel):
     created_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+Token.model_rebuild()
+

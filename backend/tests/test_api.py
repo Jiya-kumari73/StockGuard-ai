@@ -70,43 +70,117 @@ def test_01_health_check():
     assert data["service"] == "StockGuard AI"
 
 def test_02_admin_bootstrap_and_lockout():
-    # Check status says setup required
-    s_resp = client.get("/api/v1/auth/status")
-    assert s_resp.status_code == 200
+    origin_headers = {"Origin": "https://stockguard-frontend.onrender.com"}
 
-    # Create first admin
+    # 1. Initial status when no admin exists
+    s_resp = client.get("/api/v1/auth/status", headers=origin_headers)
+    assert s_resp.status_code == 200
+    assert s_resp.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
+    assert s_resp.headers.get("access-control-allow-credentials") == "true"
+    s_data = s_resp.json()
+    assert s_data["admin_exists"] is False
+    assert s_data["setup_required"] is True
+
+    # 2. Simulate existing ordinary non-admin account (e.g. staff member)
+    staff_pre_data = {
+        "full_name": "Pre-existing Staff",
+        "email": "preexisting_staff@store.local",
+        "password": "StaffPassword123",
+        "confirm_password": "StaffPassword123"
+    }
+    reg_resp = client.post("/api/v1/auth/register", json=staff_pre_data, headers=origin_headers)
+    assert reg_resp.status_code == 200
+    assert reg_resp.json()["role"] == "staff"
+    assert reg_resp.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
+
+    # Status must still report admin_exists is False because existing user has role='staff'
+    s_resp2 = client.get("/api/v1/auth/status", headers=origin_headers)
+    assert s_resp2.status_code == 200
+    assert s_resp2.json()["admin_exists"] is False
+    assert s_resp2.json()["setup_required"] is True
+
+    # 3. Attempt admin setup using the existing non-admin email
+    # MUST return HTTP 409 Conflict, NOT HTTP 500, and MUST NOT silently promote
+    conflict_data = {
+        "full_name": "Attempted Admin Setup",
+        "email": "preexisting_staff@store.local",
+        "password": "NewAdminPassword123",
+        "confirm_password": "NewAdminPassword123"
+    }
+    conflict_resp = client.post("/api/v1/auth/setup-admin", json=conflict_data, headers=origin_headers)
+    assert conflict_resp.status_code == 409
+    assert "already exists" in conflict_resp.json()["detail"].lower()
+    assert conflict_resp.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
+    assert conflict_resp.headers.get("access-control-allow-credentials") == "true"
+
+    # Verify the existing staff account was NOT promoted to admin or modified
+    db = TestingSessionLocal()
+    existing_user = db.query(User).filter(User.email == "preexisting_staff@store.local").first()
+    assert existing_user is not None
+    assert existing_user.role == "staff"
+    assert existing_user.full_name == "Pre-existing Staff"
+    db.close()
+
+    # admin_exists must remain False
+    s_resp3 = client.get("/api/v1/auth/status")
+    assert s_resp3.json()["admin_exists"] is False
+
+    # 4. Create legitimate first admin with a fresh email
     admin_data = {
         "full_name": "Primary Admin",
         "email": "admin@store.local",
         "password": "AdminPassword123",
         "confirm_password": "AdminPassword123"
     }
-    resp = client.post("/api/v1/auth/setup-admin", json=admin_data)
+    resp = client.post("/api/v1/auth/setup-admin", json=admin_data, headers=origin_headers)
     assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
+    assert resp.headers.get("access-control-allow-credentials") == "true"
     u = resp.json()
     assert u["role"] == "admin"
     assert u["email"] == "admin@store.local"
 
-    # Second admin creation must be blocked
-    resp_blocked = client.post("/api/v1/auth/setup-admin", json=admin_data)
-    assert resp_blocked.status_code == 400
+    # Verify admin_exists is now True
+    s_resp4 = client.get("/api/v1/auth/status", headers=origin_headers)
+    assert s_resp4.json()["admin_exists"] is True
+    assert s_resp4.json()["setup_required"] is False
 
-    # Successful login
+    # 5. Subsequent admin creation attempts must be permanently blocked (HTTP 400, not 500)
+    resp_blocked = client.post("/api/v1/auth/setup-admin", json=admin_data, headers=origin_headers)
+    assert resp_blocked.status_code == 400
+    assert "already been completed" in resp_blocked.json()["detail"].lower()
+    assert resp_blocked.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
+    assert resp_blocked.headers.get("access-control-allow-credentials") == "true"
+
+    # Also blocked with a different email
+    resp_blocked2 = client.post("/api/v1/auth/setup-admin", json={
+        "full_name": "Second Admin",
+        "email": "second_admin@store.local",
+        "password": "AdminPassword123",
+        "confirm_password": "AdminPassword123"
+    }, headers=origin_headers)
+    assert resp_blocked2.status_code == 400
+    assert "already been completed" in resp_blocked2.json()["detail"].lower()
+    assert resp_blocked2.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
+
+    # 6. Successful login with newly created admin credentials
     login_resp = client.post("/api/v1/auth/login", json={
         "username_or_email": "admin@store.local",
         "password": "AdminPassword123"
-    })
+    }, headers=origin_headers)
     assert login_resp.status_code == 200
+    assert login_resp.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
     token_data = login_resp.json()
     assert "access_token" in token_data
     state["admin_token"] = token_data["access_token"]
 
-    # Failed login with wrong password
+    # 7. Failed login with wrong password returns 401 with CORS headers
     bad_login = client.post("/api/v1/auth/login", json={
         "username_or_email": "admin@store.local",
         "password": "WrongPassword!"
-    })
+    }, headers=origin_headers)
     assert bad_login.status_code == 401
+    assert bad_login.headers.get("access-control-allow-origin") == "https://stockguard-frontend.onrender.com"
 
 def test_03_staff_registration():
     staff_data = {
@@ -316,3 +390,69 @@ def test_10_vision_samples_and_sync():
     audits_resp = client.get("/api/v1/vision/audits", headers=headers)
     assert audits_resp.status_code == 200
     assert len(audits_resp.json()) >= 1
+
+def test_11_cors_and_error_handling():
+    prod_origin = "https://stockguard-frontend.onrender.com"
+
+    # 1. OPTIONS preflight request
+    preflight_resp = client.options("/api/v1/auth/setup-admin", headers={
+        "Origin": prod_origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type"
+    })
+    assert preflight_resp.status_code == 200
+    assert preflight_resp.headers.get("access-control-allow-origin") == prod_origin
+    assert "POST" in preflight_resp.headers.get("access-control-allow-methods", "")
+
+    # 2. 422 Validation Error response includes CORS headers
+    val_resp = client.post("/api/v1/auth/login", json={}, headers={"Origin": prod_origin})
+    assert val_resp.status_code == 422
+    assert val_resp.headers.get("access-control-allow-origin") == prod_origin
+    assert val_resp.headers.get("access-control-allow-credentials") == "true"
+
+    # 3. 404 Not Found response includes CORS headers
+    not_found_resp = client.get("/api/v1/nonexistent-endpoint", headers={"Origin": prod_origin})
+    assert not_found_resp.status_code == 404
+    assert not_found_resp.headers.get("access-control-allow-origin") == prod_origin
+    assert not_found_resp.headers.get("access-control-allow-credentials") == "true"
+
+    # 4. Disallowed origin does NOT receive CORS allow-origin header
+    disallowed_resp = client.get("/api/v1/health", headers={"Origin": "https://unauthorized-domain.com"})
+    assert disallowed_resp.headers.get("access-control-allow-origin") is None
+
+    # 5. 500 Internal Server Error handler includes CORS headers
+    # Temporarily attach a test crash endpoint
+    @app.get("/api/v1/test-server-error-cors")
+    def trigger_crash():
+        raise RuntimeError("Test server exception")
+
+    crash_client = TestClient(app, raise_server_exceptions=False)
+    crash_resp = crash_client.get("/api/v1/test-server-error-cors", headers={"Origin": prod_origin})
+    assert crash_resp.status_code == 500
+    assert crash_resp.headers.get("access-control-allow-origin") == prod_origin
+    assert crash_resp.headers.get("access-control-allow-credentials") == "true"
+    assert "internal server error" in crash_resp.json()["detail"].lower()
+
+def test_12_transactional_rollback_on_integrity_error(monkeypatch):
+    from unittest.mock import MagicMock
+    from sqlalchemy.exc import IntegrityError
+    from app.services import auth_service
+    from fastapi import HTTPException
+
+    db = TestingSessionLocal()
+    # Simulate DB commit raising an IntegrityError (e.g. UniqueViolation on constraint ix_users_email)
+    mock_commit = MagicMock(side_effect=IntegrityError("statement", {}, Exception("ix_users_email duplicate key")))
+    monkeypatch.setattr(db, "commit", mock_commit)
+    monkeypatch.setattr(auth_service, "has_admin", lambda _db: False)
+
+    with pytest.raises(HTTPException) as exc_info:
+        auth_service.create_first_admin(
+            db,
+            full_name="Transaction Test",
+            email="unique_new_email_test@store.local",
+            password="Password123",
+            confirm_password="Password123"
+        )
+    # Must raise HTTP 409 (or 400), NEVER an unhandled 500
+    assert exc_info.value.status_code in (400, 409)
+    db.close()

@@ -10,7 +10,8 @@ import {
   History,
   Layers,
   Sparkles,
-  Info
+  Info,
+  RotateCcw
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
@@ -25,8 +26,12 @@ export default function ShelfScannerPage() {
   const [uploadedFile, setUploadedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
 
+  // Scan Isolation & Race-Condition Lock
+  const currentScanIdRef = useRef(0);
+
   // Camera State
   const videoRef = useRef(null);
+  const streamRef = useRef(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [capturedBlob, setCapturedBlob] = useState(null);
 
@@ -61,76 +66,227 @@ export default function ShelfScannerPage() {
     init();
   }, []);
 
-  // Camera handling
-  const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
-        setCameraActive(true);
-      }
-    } catch (err) {
-      alert(`Could not start camera: ${err.message}`);
+  // Stop camera tracks cleanly
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
   };
 
-  const stopCamera = () => {
-    if (videoRef.current && videoRef.current.srcObject) {
-      const stream = videoRef.current.srcObject;
-      stream.getTracks().forEach((track) => track.stop());
-      videoRef.current.srcObject = null;
+  // Start webcam feed with graceful fallbacks and error handling
+  const startCamera = async () => {
+    setError('');
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setError('Webcam is not supported in this browser environment or requires HTTPS/localhost.');
+      return;
+    }
+
+    stopCamera();
+
+    try {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } }
+        });
+      } catch (e) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      }
+
+      streamRef.current = stream;
+      setCameraActive(true);
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      let msg = `Could not access camera: ${err.message}`;
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        msg = 'Camera permission was denied. Please allow camera access in your browser settings.';
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        msg = 'No camera device detected on your hardware.';
+      } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+        msg = 'Camera is currently in use by another tab or application.';
+      }
+      setError(msg);
       setCameraActive(false);
     }
   };
 
-  const capturePhoto = () => {
-    if (!videoRef.current) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = videoRef.current.videoWidth || 640;
-    canvas.height = videoRef.current.videoHeight || 480;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob((blob) => {
-      setCapturedBlob(blob);
-      setPreviewUrl(URL.createObjectURL(blob));
-      stopCamera();
-    }, 'image/jpeg', 0.9);
-  };
+  // Keep videoRef synced with streamRef when component updates
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraActive, inputMode, capturedBlob]);
 
-  const handleFileChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setUploadedFile(file);
-      setPreviewUrl(URL.createObjectURL(file));
-      setScanResult(null);
-      setSyncSuccess('');
+  // Clean up camera stream tracks when unmounting
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
+
+  // Mode switching with scan isolation and state reset
+  const switchMode = (mode) => {
+    currentScanIdRef.current += 1;
+    if (mode !== 'camera') {
+      stopCamera();
+    }
+    setInputMode(mode);
+    setScanResult(null);
+    setError('');
+    setSyncSuccess('');
+    if (mode === 'camera' && !capturedBlob) {
+      startCamera();
     }
   };
 
-  const runAudit = async () => {
+  // Snapshot frame from webcam
+  const capturePhoto = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setError('Webcam video feed is not ready. Please wait a moment.');
+      return;
+    }
+
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          setError('Failed to capture frame from webcam.');
+          return;
+        }
+        currentScanIdRef.current += 1;
+        setCapturedBlob(blob);
+        if (previewUrl && previewUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(previewUrl);
+        }
+        setPreviewUrl(URL.createObjectURL(blob));
+        stopCamera();
+        setScanResult(null);
+        setError('');
+      }, 'image/jpeg', 0.92);
+    } catch (err) {
+      setError(`Failed to snapshot camera frame: ${err.message}`);
+    }
+  };
+
+  // Retake webcam snapshot
+  const retakePhoto = () => {
+    currentScanIdRef.current += 1;
+    setCapturedBlob(null);
+    if (previewUrl && previewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+    }
+    setScanResult(null);
+    setError('');
+    startCamera();
+  };
+
+  // File change handler with validation and isolation
+  const handleFileChange = (e) => {
+    currentScanIdRef.current += 1;
     setError('');
     setSyncSuccess('');
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    const allowedMime = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg'];
+    const ext = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp'];
+
+    if (!allowedMime.includes(file.type) && !allowedExts.includes(ext)) {
+      setError('Unsupported image format. Please select a JPG, JPEG, PNG, or WEBP shelf image.');
+      setUploadedFile(null);
+      if (previewUrl && previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+      return;
+    }
+
+    if (file.size > 15 * 1024 * 1024) {
+      setError('File size exceeds 15MB limit. Please upload a compressed shelf image.');
+      setUploadedFile(null);
+      if (previewUrl && previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+      return;
+    }
+
+    if (file.size === 0) {
+      setError('Selected file is empty. Please select a valid shelf image.');
+      setUploadedFile(null);
+      if (previewUrl && previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+      return;
+    }
+
+    if (previewUrl && previewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setUploadedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    setScanResult(null);
+  };
+
+  // Audit execution with request tracking and isolation
+  const runAudit = async () => {
+    if (loading) return; // Prevent duplicate clicks
+    const thisScanId = ++currentScanIdRef.current;
+    setError('');
+    setSyncSuccess('');
+    setScanResult(null); // Clear previous results immediately
     setLoading(true);
 
     try {
       let result;
       if (inputMode === 'demo') {
+        if (!selectedDemo) {
+          throw new Error('Please select a retail demo scene.');
+        }
         result = await api.vision.scanDemo(selectedDemo, confidence);
-      } else if (inputMode === 'upload' && uploadedFile) {
+      } else if (inputMode === 'upload') {
+        if (!uploadedFile) {
+          throw new Error('Please select a shelf image file to upload first.');
+        }
         result = await api.vision.scanUpload(uploadedFile, confidence);
-      } else if (inputMode === 'camera' && capturedBlob) {
+      } else if (inputMode === 'camera') {
+        if (!capturedBlob) {
+          throw new Error('Please snapshot a shelf image from the webcam first.');
+        }
         const file = new File([capturedBlob], 'webcam_shelf.jpg', { type: 'image/jpeg' });
         result = await api.vision.scanUpload(file, confidence);
       } else {
-        throw new Error('Please select an image or capture a photo first.');
+        throw new Error('Invalid input mode selected.');
+      }
+
+      // Drop stale results if user started another scan while waiting
+      if (currentScanIdRef.current !== thisScanId) {
+        return;
       }
 
       setScanResult(result);
     } catch (err) {
-      setError(err.message || 'Vision audit failed');
+      if (currentScanIdRef.current === thisScanId) {
+        setError(err.message || 'Vision audit failed');
+      }
     } finally {
-      setLoading(false);
+      if (currentScanIdRef.current === thisScanId) {
+        setLoading(false);
+      }
     }
   };
 
@@ -184,21 +340,21 @@ export default function ShelfScannerPage() {
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 type="button"
-                onClick={() => { setInputMode('demo'); stopCamera(); }}
+                onClick={() => switchMode('demo')}
                 className={`btn btn-sm ${inputMode === 'demo' ? 'btn-primary' : 'btn-outline'}`}
               >
                 🚀 Demo Scenes
               </button>
               <button
                 type="button"
-                onClick={() => { setInputMode('upload'); stopCamera(); }}
+                onClick={() => switchMode('upload')}
                 className={`btn btn-sm ${inputMode === 'upload' ? 'btn-primary' : 'btn-outline'}`}
               >
                 📁 Upload Photo
               </button>
               <button
                 type="button"
-                onClick={() => { setInputMode('camera'); startCamera(); }}
+                onClick={() => switchMode('camera')}
                 className={`btn btn-sm ${inputMode === 'camera' ? 'btn-primary' : 'btn-outline'}`}
               >
                 📷 Live Webcam
@@ -213,7 +369,13 @@ export default function ShelfScannerPage() {
               <select
                 className="form-control"
                 value={selectedDemo}
-                onChange={(e) => { setSelectedDemo(e.target.value); setScanResult(null); }}
+                onChange={(e) => {
+                  currentScanIdRef.current += 1;
+                  setSelectedDemo(e.target.value);
+                  setScanResult(null);
+                  setError('');
+                  setSyncSuccess('');
+                }}
               >
                 {samples.map((s) => (
                   <option key={s.key} value={s.key}>{s.name} ({s.section})</option>
@@ -276,13 +438,85 @@ export default function ShelfScannerPage() {
           </div>
         </div>
 
-        {/* Live Camera View if active */}
-        {inputMode === 'camera' && cameraActive && (
+        {/* Demo Scene Preview Thumbnail & Details */}
+        {inputMode === 'demo' && (
+          <div style={{ marginTop: '18px', display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap', background: 'rgba(30, 41, 59, 0.4)', padding: '12px 16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+            <img
+              src={api.vision.getSampleImageUrl(selectedDemo)}
+              alt="Demo Shelf Scenario"
+              style={{ width: '120px', height: '80px', objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}
+              onError={(e) => { e.target.style.display = 'none'; }}
+            />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
+                {samples.find(s => s.key === selectedDemo)?.name || selectedDemo}
+              </div>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '2px', marginBottom: '6px' }}>
+                {samples.find(s => s.key === selectedDemo)?.description || 'Preloaded retail shelf image ready for YOLOv8 neural analysis.'}
+              </p>
+              <span className="pill-tag pill-info" style={{ fontSize: '0.72rem' }}>
+                {samples.find(s => s.key === selectedDemo)?.section || 'Aisle Scenario'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Uploaded Image Preview */}
+        {inputMode === 'upload' && previewUrl && (
+          <div style={{ marginTop: '18px', textAlign: 'center', background: 'rgba(30, 41, 59, 0.4)', padding: '12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
+              Selected Shelf Image: <strong style={{ color: 'var(--text-main)' }}>{uploadedFile?.name}</strong> ({(uploadedFile?.size / 1024).toFixed(1)} KB)
+            </p>
+            <img
+              src={previewUrl}
+              alt="Uploaded Shelf Preview"
+              style={{ maxWidth: '100%', maxHeight: '280px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', objectFit: 'contain' }}
+            />
+          </div>
+        )}
+
+        {/* Live Camera Feed */}
+        {inputMode === 'camera' && !capturedBlob && (
           <div style={{ marginTop: '20px', textAlign: 'center' }}>
-            <video ref={videoRef} style={{ width: '100%', maxWidth: '520px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }} />
-            <div style={{ marginTop: '10px' }}>
-              <button onClick={capturePhoto} className="btn btn-success">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              style={{ width: '100%', maxWidth: '520px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: '#000' }}
+            />
+            <div style={{ marginTop: '12px', display: 'flex', gap: '10px', justifyContent: 'center' }}>
+              <button type="button" onClick={capturePhoto} className="btn btn-success">
                 📸 Snapshot Shelf
+              </button>
+              {cameraActive ? (
+                <button type="button" onClick={stopCamera} className="btn btn-outline btn-sm">
+                  ⏹️ Turn Off Camera
+                </button>
+              ) : (
+                <button type="button" onClick={startCamera} className="btn btn-primary btn-sm">
+                  ▶️ Turn On Camera
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Captured Camera Snapshot Preview */}
+        {inputMode === 'camera' && capturedBlob && previewUrl && (
+          <div style={{ marginTop: '20px', textAlign: 'center', background: 'rgba(30, 41, 59, 0.4)', padding: '12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
+              Webcam Snapshot Captured (Ready for YOLO Analysis)
+            </p>
+            <img
+              src={previewUrl}
+              alt="Webcam Snapshot"
+              style={{ width: '100%', maxWidth: '520px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}
+            />
+            <div style={{ marginTop: '10px' }}>
+              <button type="button" onClick={retakePhoto} className="btn btn-outline btn-sm">
+                <RotateCcw size={14} style={{ marginRight: '6px' }} />
+                Retake Snapshot
               </button>
             </div>
           </div>
@@ -381,36 +615,81 @@ export default function ShelfScannerPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {products.filter((p) => p.yolo_mapping).map((p) => {
-                        const det = scanResult.counts_by_class[p.yolo_mapping.toLowerCase()] || 0;
-                        const exp = p.expected_shelf_count;
-                        const isShort = det < exp;
-                        return (
-                          <tr key={p.id}>
-                            <td style={{ fontWeight: 700 }}>{p.name}</td>
-                            <td><code>{p.yolo_mapping}</code></td>
-                            <td style={{ fontWeight: 800, color: isShort ? 'var(--accent-rose)' : 'var(--accent-emerald)' }}>
-                              {det} units
-                            </td>
-                            <td>{exp} units</td>
-                            <td>
-                              {isShort ? (
-                                <span className="pill-tag pill-danger">
-                                  Gap (-{exp - det})
-                                </span>
-                              ) : (
-                                <span className="pill-tag pill-success">Fulfill OK</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {scanResult.planogram_matrix && scanResult.planogram_matrix.length > 0 ? (
+                        scanResult.planogram_matrix.map((row, idx) => {
+                          const isGap = row.status.includes('GAP');
+                          const isMatch = row.status === 'MATCH';
+                          const isSurplus = row.status.includes('SURPLUS');
+                          return (
+                            <tr key={`${row.yolo_class}-${idx}`}>
+                              <td style={{ fontWeight: 700 }}>{row.product_name}</td>
+                              <td><code>{row.yolo_class}</code></td>
+                              <td style={{ fontWeight: 800, color: isGap ? 'var(--accent-rose)' : isMatch ? 'var(--accent-emerald)' : 'var(--accent-cyan)' }}>
+                                {row.detected_count} units
+                              </td>
+                              <td>{row.expected_count > 0 ? `${row.expected_count} units` : 'N/A'}</td>
+                              <td>
+                                {isMatch ? (
+                                  <span className="pill-tag pill-success">Fulfill OK</span>
+                                ) : isGap ? (
+                                  <span className="pill-tag pill-danger">{row.status}</span>
+                                ) : isSurplus ? (
+                                  <span className="pill-tag pill-warning">{row.status}</span>
+                                ) : (
+                                  <span className="pill-tag pill-info">{row.status}</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-dim)', padding: '20px' }}>
+                            No planogram records matched this shelf bay.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
               </div>
             </div>
           </div>
+
+          {/* Detections Breakdown (Confidence & Bounding Boxes) */}
+          {scanResult.detections && scanResult.detections.length > 0 && (
+            <div className="card" style={{ marginTop: '24px' }}>
+              <div className="card-title">
+                <span>🔍 Object Detections & Confidence Details ({scanResult.detections.length})</span>
+              </div>
+              <div className="table-responsive" style={{ maxHeight: '280px', overflowY: 'auto' }}>
+                <table className="custom-table" style={{ fontSize: '0.82rem' }}>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Class Label</th>
+                      <th>Confidence</th>
+                      <th>Bounding Box [X1, Y1, X2, Y2]</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {scanResult.detections.map((det) => (
+                      <tr key={det.id}>
+                        <td>{det.id}</td>
+                        <td style={{ fontWeight: 700, textTransform: 'capitalize' }}>{det.class_name}</td>
+                        <td style={{ fontWeight: 800, color: 'var(--accent-cyan)' }}>
+                          {det.confidence_pct || `${Math.round(det.confidence * 100)}%`}
+                        </td>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                          [{det.bbox.join(', ')}]
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

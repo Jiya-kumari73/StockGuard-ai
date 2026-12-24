@@ -26,8 +26,11 @@ from app.api.routes import (
 # Database initialization
 # ---------------------------------------------------------
 
-# Ensure tables exist.
-Base.metadata.create_all(bind=engine)
+# Ensure tables exist without crashing server boot on transient DB errors.
+try:
+    Base.metadata.create_all(bind=engine)
+except Exception as exc:
+    print(f"[DB INIT WARNING] Could not create tables at startup: {exc}")
 
 
 def check_and_migrate_schema():
@@ -198,23 +201,45 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
+@app.on_event("startup")
+def startup_warmup_models():
+    """Optionally preloads YOLOv8 at startup when PRELOAD_YOLO_MODEL=true.
+    Defaults to false to avoid OOM/slow boots on memory-constrained cloud tiers (e.g. Render Free 512MB).
+    """
+    preload = os.getenv("PRELOAD_YOLO_MODEL", "false").strip().lower() in ("true", "1", "yes")
+    if not preload:
+        print("[AI VISION] Lazy loading enabled (set PRELOAD_YOLO_MODEL=true to preload at startup).")
+        return
+    try:
+        from app.vision.scanner import get_yolo_model
+        get_yolo_model()
+        print("[AI VISION] YOLOv8 model successfully loaded and ready for shelf audits.")
+    except Exception as exc:
+        print(f"[AI VISION WARNING] Preloading YOLO model at startup failed: {exc}")
+
 
 # ---------------------------------------------------------
 # CORS configuration
 # ---------------------------------------------------------
 
+import re
+
+LOCAL_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 origins = settings.CORS_ORIGINS
 
 if "*" in origins:
     allow_origins = ["*"]
     allow_credentials = False
+    allow_origin_regex = None
 else:
     allow_origins = origins
     allow_credentials = True
+    allow_origin_regex = LOCAL_ORIGIN_REGEX
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
+    allow_origin_regex=allow_origin_regex,
     allow_credentials=allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -225,17 +250,42 @@ app.add_middleware(
 # Error handlers
 # ---------------------------------------------------------
 
+def _is_origin_allowed(origin: str) -> bool:
+    if not origin:
+        return False
+    if "*" in allow_origins or origin in allow_origins:
+        return True
+    if re.match(LOCAL_ORIGIN_REGEX, origin):
+        return True
+    return False
+
+
+def _get_cors_headers(request: Request) -> dict:
+    origin = request.headers.get("origin")
+    headers = {"Vary": "Origin"}
+    if origin and _is_origin_allowed(origin):
+        headers["Access-Control-Allow-Origin"] = origin
+        if allow_credentials and origin != "*":
+            headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Access-Control-Allow-Headers"] = "*"
+        headers["Access-Control-Allow-Methods"] = "*"
+    return headers
+
+
 @app.exception_handler(StarletteHTTPException)
 async def custom_http_exception_handler(
     request: Request,
     exc: StarletteHTTPException,
 ):
+    headers = dict(getattr(exc, "headers", None) or {})
+    headers.update(_get_cors_headers(request))
     return JSONResponse(
         status_code=exc.status_code,
         content={
             "detail": exc.detail,
             "status_code": exc.status_code,
         },
+        headers=headers,
     )
 
 
@@ -253,18 +303,58 @@ async def validation_exception_handler(
         message = error.get("msg", "Validation error")
         errors.append(f"{location}: {message}")
 
+    headers = _get_cors_headers(request)
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={
             "detail": "; ".join(errors),
             "errors": exc.errors(),
         },
+        headers=headers,
+    )
+
+
+@app.exception_handler(500)
+async def internal_server_error_handler(
+    request: Request,
+    exc: Exception,
+):
+    headers = _get_cors_headers(request)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "detail": "An internal server error occurred.",
+            "status_code": 500,
+        },
+        headers=headers,
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(
+    request: Request,
+    exc: Exception,
+):
+    headers = _get_cors_headers(request)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "detail": "An internal server error occurred.",
+            "status_code": 500,
+        },
+        headers=headers,
     )
 
 
 # ---------------------------------------------------------
 # API routes
 # ---------------------------------------------------------
+
+# Root level health endpoint for cloud monitors, load balancers and probes
+app.include_router(
+    health.router,
+    tags=["Health"],
+)
 
 app.include_router(
     health.router,

@@ -33,8 +33,8 @@ export default function Header({ currentPage, toggleSidebar }) {
       <div className="header-title-wrap">
         <button
           onClick={toggleSidebar}
-          className="btn btn-outline btn-sm"
-          style={{ display: window.innerWidth <= 900 ? 'inline-flex' : 'none' }}
+          className="btn btn-outline btn-sm mobile-menu-btn"
+          aria-label="Toggle navigation menu"
         >
           <Menu size={18} />
         </button>

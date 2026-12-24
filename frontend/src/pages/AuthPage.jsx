@@ -41,11 +41,26 @@ export default function AuthPage() {
     e.preventDefault();
     setError('');
     setSuccess('');
+
+    const ident = (loginIdent || '').trim();
+    if (!ident) {
+      setError('Please enter your email or username.');
+      return;
+    }
+    if (!loginPassword) {
+      setError('Please enter your password.');
+      return;
+    }
+
     setLoading(true);
     try {
-      await login(loginIdent, loginPassword);
+      await login(ident, loginPassword);
     } catch (err) {
-      setError(err.message || 'Login failed. Please verify credentials.');
+      if (err.status === 500) {
+        setError('The server encountered an internal error. Please try again shortly or contact support.');
+      } else {
+        setError(err.message || 'Login failed. Please verify credentials.');
+      }
     } finally {
       setLoading(false);
     }

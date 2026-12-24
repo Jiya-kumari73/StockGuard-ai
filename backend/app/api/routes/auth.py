@@ -59,12 +59,19 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
             headers={"WWW-Authenticate": "Bearer"}
         )
 
-    token = create_access_token({"sub": user.username, "role": user.role})
-    return Token(
-        access_token=token,
-        token_type="bearer",
-        user=UserResponse.model_validate(user)
-    )
+    try:
+        token = create_access_token({"sub": user.username, "role": user.role})
+        user_resp = UserResponse.model_validate(user)
+        return Token(
+            access_token=token,
+            token_type="bearer",
+            user=user_resp
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Session token generation failed. Please try again."
+        )
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):

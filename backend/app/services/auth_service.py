@@ -6,6 +6,8 @@ from typing import Optional, Tuple
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, or_
 from fastapi import HTTPException, status
 
 from app.core.config import settings
@@ -21,7 +23,7 @@ def is_valid_email(email: str) -> bool:
 
 def has_admin(db: Session) -> bool:
     """Returns True if at least one administrator exists."""
-    return db.query(User).filter(User.role == "admin").count() > 0
+    return db.query(User.id).filter(User.role == "admin").first() is not None
 
 def send_password_reset_email(to_email: str, recipient_name: str, reset_code: str) -> Tuple[bool, str]:
     """Sends a password reset code via SMTP if configured."""
@@ -78,12 +80,15 @@ def create_first_admin(db: Session, full_name: str, email: str, password: str, c
                 detail="Invalid Admin Bootstrap Setup Token."
             )
 
-    full_name = full_name.strip()
-    email = email.strip().lower()
-    password = password.strip()
+    full_name = full_name.strip() if full_name else ""
+    email = email.strip().lower() if email else ""
+    password = password.strip() if password else ""
+    confirm_password = confirm_password.strip() if confirm_password else ""
 
     if not full_name or not email or not password:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="All fields are required.")
+    if len(full_name) < 2:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Full name must be at least 2 characters long.")
     if not is_valid_email(email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please enter a valid email address.")
     if len(password) < 6:
@@ -91,11 +96,21 @@ def create_first_admin(db: Session, full_name: str, email: str, password: str, c
     if password != confirm_password:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Passwords do not match.")
 
-    username = email.split("@")[0].lower()
-    # Check if username exists
-    existing = db.query(User).filter((User.username == username) | (User.email == email)).first()
-    if existing:
-        username = f"{username}_{secrets.token_hex(2)}"
+    # Check for existing user with this email (do not silently promote; return 409 Conflict)
+    existing_by_email = db.query(User).filter(User.email == email).first()
+    if existing_by_email:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"An account with email '{email}' already exists. Setup cannot use an existing email address."
+        )
+
+    base_user = email.split("@")[0]
+    clean_base = re.sub(r"[^a-zA-Z0-9_]", "_", base_user).lower() or "admin"
+    username = clean_base
+    attempts = 0
+    while db.query(User.id).filter(User.username == username).first() and attempts < 10:
+        username = f"{clean_base}_{secrets.token_hex(2)}"
+        attempts += 1
 
     hashed = get_password_hash(password)
     user = User(
@@ -105,10 +120,33 @@ def create_first_admin(db: Session, full_name: str, email: str, password: str, c
         full_name=full_name,
         role="admin"
     )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
+
+    try:
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return user
+    except IntegrityError:
+        db.rollback()
+        # Verify if an admin was created concurrently
+        if has_admin(db):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Initial administrator setup has already been completed. Public setup is closed."
+            )
+        # Verify if the email or username exists
+        if db.query(User.id).filter(User.email == email).first():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"An account with email '{email}' already exists. Setup cannot use an existing email address."
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A database conflict occurred during initial administrator setup. Please verify your details."
+        )
+    except Exception:
+        db.rollback()
+        raise
 
 def register_staff(db: Session, full_name: str, email: str, password: str, confirm_password: str) -> User:
     """Public self-registration for staff members."""
@@ -152,23 +190,39 @@ def register_staff(db: Session, full_name: str, email: str, password: str, confi
     return new_user
 
 def authenticate_user(db: Session, identifier: str, password: str) -> Optional[User]:
-    """Authenticates by username or email."""
+    """Authenticates by username or email with case-insensitive matching."""
+    if not identifier or not password:
+        return None
     ident = identifier.strip().lower()
-    if not ident or not password:
+    if not ident:
         return None
 
-    user = db.query(User).filter((User.username == ident) | (User.email == ident)).first()
-    if not user:
-        return None
+    try:
+        user = db.query(User).filter(
+            or_(
+                func.lower(User.username) == ident,
+                func.lower(User.email) == ident
+            )
+        ).first()
+        if not user:
+            return None
 
-    if verify_password(password, user.password_hash):
-        return user
-    return None
+        if verify_password(password, user.password_hash):
+            return user
+        return None
+    except Exception as exc:
+        print(f"[AUTH ERROR] Exception in authenticate_user: {exc}")
+        return None
 
 def create_password_reset_token(db: Session, identifier: str) -> Tuple[bool, str, Optional[str]]:
     """Generates an expiring 6-digit password reset verification code."""
     ident = identifier.strip().lower()
-    user = db.query(User).filter((User.username == ident) | (User.email == ident)).first()
+    user = db.query(User).filter(
+        or_(
+            func.lower(User.username) == ident,
+            func.lower(User.email) == ident
+        )
+    ).first()
     if not user:
         return False, f"No registered account found matching '{ident}'.", None
 
@@ -203,7 +257,12 @@ def verify_and_reset_password(db: Session, identifier: str, reset_token: str, ne
     if new_password != confirm_password:
         return False, "Passwords do not match."
 
-    user = db.query(User).filter((User.username == ident) | (User.email == ident)).first()
+    user = db.query(User).filter(
+        or_(
+            func.lower(User.username) == ident,
+            func.lower(User.email) == ident
+        )
+    ).first()
     if not user:
         return False, "Account not found."
 

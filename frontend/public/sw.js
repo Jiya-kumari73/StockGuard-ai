@@ -10,8 +10,23 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Network-first strategy: prioritize fresh cloud database data, fallback to network cache
+  const { request } = event;
+  const url = new URL(request.url);
+
+  // Never intercept non-GET requests, cross-origin backend calls, or API endpoints
+  if (
+    request.method !== 'GET' ||
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/')
+  ) {
+    return;
+  }
+
+  // Network-first strategy for same-origin static assets with safe fallback
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(request).catch(async () => {
+      const cached = await caches.match(request);
+      return cached || Response.error();
+    })
   );
 });

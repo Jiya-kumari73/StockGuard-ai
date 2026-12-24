@@ -239,6 +239,10 @@ body::before {
   gap: 12px;
 }
 
+.mobile-menu-btn {
+  display: none;
+}
+
 .header-title {
   font-size: 1.25rem;
   font-weight: 800;
@@ -637,6 +641,9 @@ body::before {
   }
   .sidebar.open {
     transform: translateX(0);
+  }
+  .mobile-menu-btn {
+    display: inline-flex;
   }
   .main-wrapper {
     margin-left: 0;
